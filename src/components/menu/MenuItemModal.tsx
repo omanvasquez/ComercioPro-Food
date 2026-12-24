@@ -711,7 +711,7 @@ export const MenuItemModal: React.FC<MenuItemModalProps> = ({
           {/* Visual: Emoji + Foto ligera WebP / URL */}
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="font-black text-slate-800">Ícono o Foto Ligera (Plan Spark $0)</span>
+              <span className="font-black text-slate-800">Ícono o Foto del Plato (Optimización automática)</span>
               <button
                 type="button"
                 onClick={() => setImageUrlMode(!imageUrlMode)}

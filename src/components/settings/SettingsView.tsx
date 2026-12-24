@@ -9,11 +9,13 @@ import {
   QrCode,
   Crown,
   Utensils,
+  Info,
 } from 'lucide-react';
 import { useAuth, sanitizeSlug } from '../../context/AuthContext';
 import { StaffRole } from '../../types';
 
 interface SettingsViewProps {
+  onOpenAbout: () => void;
   onOpenSuperAdmin: () => void;
 }
 
@@ -35,7 +37,7 @@ const ROLE_LABELS: Record<StaffRole, { label: string; desc: string; badge: strin
   },
 };
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenSuperAdmin }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenAbout, onOpenSuperAdmin }) => {
   const {
     tenant,
     settings,
@@ -180,16 +182,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenSuperAdmin }) 
               Personaliza tu negocio, activa módulos opcionales y gestiona los 4 roles de tu equipo.
             </p>
           </div>
-          {isSuperAdmin && (
+          <div className="flex items-center space-x-2">
             <button
               type="button"
-              onClick={onOpenSuperAdmin}
-              className="px-4 py-2 rounded-xl bg-brand-slate-900 text-brand-gold-400 border border-brand-gold-500/40 font-bold text-xs flex items-center space-x-1.5"
+              onClick={onOpenAbout}
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold text-xs flex items-center space-x-1.5"
             >
-              <Crown className="w-4 h-4" />
-              <span>Superadmin</span>
+              <Info className="w-4 h-4 text-brand-flame-600" />
+              <span>Acerca de</span>
             </button>
-          )}
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={onOpenSuperAdmin}
+                className="px-4 py-2 rounded-xl bg-brand-slate-900 text-brand-gold-400 border border-brand-gold-500/40 font-bold text-xs flex items-center space-x-1.5"
+              >
+                <Crown className="w-4 h-4" />
+                <span>Superadmin</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 1. Perfil y Enlace Menú Digital */}

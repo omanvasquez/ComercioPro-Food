@@ -8,6 +8,7 @@ import {
   Package,
   BarChart3,
   Settings,
+  Info,
 } from 'lucide-react';
 import { ActiveTab, UserRole } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -18,6 +19,7 @@ import { useWebOrders } from '../../context/WebOrdersContext';
 interface SidebarProps {
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
+  onOpenAbout: () => void;
 }
 
 export interface NavItemDef {
@@ -87,7 +89,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   },
 ];
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenAbout }) => {
   const { userRole } = useAuth();
   const { activeShift } = useShift();
   const { orders } = useOperations();
@@ -155,9 +157,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
         })}
       </nav>
 
-      <div className="p-4 border-t border-slate-800 text-[11px] text-slate-500">
-        <p className="font-bold text-slate-400">ComercioPro Food v1.0</p>
-        <p>Plan Spark · Offline-First</p>
+      <div className="p-3 border-t border-slate-800">
+        <button
+          type="button"
+          onClick={onOpenAbout}
+          className="w-full p-2.5 rounded-xl bg-brand-slate-800/70 hover:bg-brand-slate-800 border border-slate-700/70 text-left flex items-center justify-between transition group"
+          title="Acerca de ComercioPro Food · Oman Vásquez"
+        >
+          <div className="text-[11px] leading-tight">
+            <p className="font-black text-slate-200 group-hover:text-white">
+              ComercioPro Food v1.0
+            </p>
+            <p className="text-brand-gold-400 font-bold mt-0.5">Por Oman Vásquez</p>
+          </div>
+          <Info className="w-4 h-4 text-slate-400 group-hover:text-brand-flame-400 shrink-0" />
+        </button>
       </div>
     </aside>
   );

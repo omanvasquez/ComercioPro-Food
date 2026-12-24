@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Flame, ShieldCheck, Smartphone, ChefHat, QrCode, Loader2, Play } from 'lucide-react';
+import { Flame, ShieldCheck, Smartphone, ChefHat, QrCode, Loader2, Play, Info } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
+import { AboutModal } from '../about/AboutModal';
 
 export const LoginView: React.FC = () => {
   const { loginWithGoogle, loginAsDemo } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isAboutOpen, setIsAboutOpen] = useState(false);
 
   const handleGoogleLogin = async () => {
     setLoading(true);
@@ -132,12 +134,25 @@ export const LoginView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center justify-center space-x-1.5 text-[11px] text-slate-400 pt-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-brand-emerald-500" />
-            <span>Offline-First · Ecosistema ComercioPro por Oman Vásquez</span>
+          <div className="flex flex-col items-center space-y-1 pt-1">
+            <div className="flex items-center justify-center space-x-1.5 text-[11px] text-slate-500">
+              <ShieldCheck className="w-3.5 h-3.5 text-brand-emerald-500" />
+              <span>
+                Desarrollado por <strong className="text-slate-800">Oman Vásquez</strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsAboutOpen(true)}
+              className="text-[11px] font-bold text-brand-flame-600 hover:underline inline-flex items-center space-x-1"
+            >
+              <Info className="w-3 h-3" />
+              <span>Contacto, Web y Redes Sociales</span>
+            </button>
           </div>
         </div>
       </div>
+      <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
     </div>
   );
 };

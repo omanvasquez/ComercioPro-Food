@@ -9,6 +9,7 @@ import {
   X,
   Check,
   Flame,
+  Info,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
@@ -16,6 +17,7 @@ import { useShift } from '../../context/ShiftContext';
 import { ActiveTab, UserRole } from '../../types';
 
 interface HeaderProps {
+  onOpenAbout: () => void;
   onOpenSuperAdmin: () => void;
   onOpenInstall: () => void;
   onNavigateTab: (tab: ActiveTab) => void;
@@ -30,6 +32,7 @@ const ROLE_BADGES: Record<UserRole, { label: string; cls: string }> = {
 };
 
 export const Header: React.FC<HeaderProps> = ({
+  onOpenAbout,
   onOpenSuperAdmin,
   onOpenInstall,
   onNavigateTab,
@@ -167,6 +170,15 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="hidden lg:inline">Instalar</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onOpenAbout}
+            className="p-2 rounded-xl bg-brand-slate-800 hover:bg-brand-slate-700 border border-slate-700 text-slate-300 hover:text-brand-gold-400 transition"
+            title="Acerca de ComercioPro Food · Oman Vásquez"
+          >
+            <Info className="w-4 h-4" />
+          </button>
 
           <button
             type="button"

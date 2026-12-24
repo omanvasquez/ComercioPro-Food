@@ -17,6 +17,7 @@ import { Header } from './components/common/Header';
 import { Sidebar, NAV_ITEMS } from './components/common/Sidebar';
 import { BottomNav } from './components/common/BottomNav';
 import { POSView } from './components/pos/POSView';
+import { AboutModal } from './components/about/AboutModal';
 
 const PublicMenuView = lazy(() =>
   import('./components/public-menu/PublicMenuView').then((m) => ({ default: m.PublicMenuView }))
@@ -64,6 +65,7 @@ const AppContent: React.FC = () => {
 
   const { isInstalled, triggerInstall } = usePWAInstall();
   const [activeTab, setActiveTab] = useState<ActiveTab>('pos');
+  const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isSuperAdminOpen, setIsSuperAdminOpen] = useState(false);
 
   useEffect(() => {
@@ -94,6 +96,7 @@ const AppContent: React.FC = () => {
   return (
     <div className="min-h-screen flex flex-col bg-brand-pearl selection:bg-brand-flame-500 selection:text-white">
       <Header
+        onOpenAbout={() => setIsAboutOpen(true)}
         onOpenSuperAdmin={() => setIsSuperAdminOpen(true)}
         onOpenInstall={triggerInstall}
         onNavigateTab={setActiveTab}
@@ -101,7 +104,11 @@ const AppContent: React.FC = () => {
       />
 
       <div className="flex-1 flex overflow-hidden">
-        <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
+        <Sidebar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          onOpenAbout={() => setIsAboutOpen(true)}
+        />
 
         <main className="flex-1 overflow-hidden">
           <Suspense
@@ -118,7 +125,10 @@ const AppContent: React.FC = () => {
             {activeTab === 'menu' && <MenuView onOpenPantry={() => setActiveTab('pantry')} />}
             {activeTab === 'pantry' && <PantryView />}
             {activeTab === 'settings' && (
-              <SettingsView onOpenSuperAdmin={() => setIsSuperAdminOpen(true)} />
+              <SettingsView
+                onOpenAbout={() => setIsAboutOpen(true)}
+                onOpenSuperAdmin={() => setIsSuperAdminOpen(true)}
+              />
             )}
             {activeTab === 'reports' && <ReportsView />}
           </Suspense>
@@ -126,6 +136,8 @@ const AppContent: React.FC = () => {
       </div>
 
       <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+
+      <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
 
       {isSuperAdminOpen && (
         <Suspense fallback={null}>
