@@ -1,0 +1,1495 @@
+rules_version = '2';
+
+// ============================================================================
+// ComercioPro Food — Cloud Firestore Security Rules (Prototipo v1.0)
+// Plan Firebase Spark ($0) — Sin Cloud Functions, validación estricta en Rules
+// ============================================================================
+//
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: /tenants/{tenantId}
+// Document ID: {tenantId} (UID del dueño al registrarse)
+// Fields:
+//   - id: string (required, 1..128, == tenantId, immutable)
+//   - name: string (required, 1..100)
+//   - slug: string (optional, 0..64, formato URL lowercase ^[a-z0-9]+(?:-[a-z0-9]+)*$)
+//   - ownerName: string (required, 1..100)
+//   - ownerEmail: string (required, email válido <= 120, immutable para dueño)
+//   - phone: string (optional, <= 30)
+//   - address: string (optional, <= 250)
+//   - status: string (required, enum ['pendiente','trial','activo','inactivo'],
+//                     forzado a 'pendiente' en create, immutable para dueño)
+//   - trialEndsAt: timestamp|null (optional, null en create, immutable para dueño)
+//   - staff: list (optional, <= 50 elementos)
+//   - cashierEmails: list (required, <= 30 correos)
+//   - waiterEmails: list (required, <= 30 correos)
+//   - kitchenEmails: list (required, <= 30 correos)
+//   - settings: map (optional, claves permitidas de configuración del local)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: /tenants/{tenantId}/categories/{catId}
+// Fields: id, name (req), emoji, color, sortOrder, active, quickRemovals (<=30),
+//         createdAt (immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/ingredients/{ingId}
+// Fields: id, name (req), category, unit (req, enum gastronómico), stock (req >=0),
+//         minStock (>=0), costUSD (req >=0), packSize (>0), packCostUSD (>=0),
+//         supplierId, barcode, isDirectSale, isPackaging, active,
+//         createdAt (immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/menu_items/{itemId}
+// Fields: id, name (req), description, categoryId (req), categoryName,
+//         itemType (req, enum ['direct_sale','prepared','combo']),
+//         priceAnchor (enum ['USD','VES']), priceUSD (req >=0), priceVES (>=0),
+//         manualCostUSD (>=0), computedCostUSD (>=0), directIngredientId,
+//         recipe (<=40), packagingRecipe (<=20), comboItems (<=20),
+//         extraIds (<=40), quickRemovals (<=30), emoji, imageWebp (<=45KB),
+//         barcode, available (req bool), showInPublicMenu, sortOrder,
+//         kitchenStation, createdAt (immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/extras/{extraId}
+// Fields: id, name (req), priceAnchor, priceUSD (req >=0), priceVES (>=0),
+//         costUSD (>=0), ingredientId, ingredientQty (>=0), categoryIds (<=30),
+//         available (req bool), sortOrder, createdAt (immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/shifts/{shiftId}
+// Fields: id, name (req), status (req, enum ['abierto','cerrado']),
+//         openedByUid (req, immutable), openedByName (req, immutable),
+//         openedByEmail (immutable), openedAt (req timestamp, immutable),
+//         closedByUid, closedByName, closedAt, openingCashUSD (req >=0, immutable),
+//         openingCashVES (req >=0, immutable), closingCashUSD (>=0),
+//         closingCashVES (>=0), exchangeRate (>0), lastOrderNumber (>=0),
+//         summary (map), notes, updatedAt
+//
+// Subcollection: /tenants/{tenantId}/orders/{orderId}
+// Fields: id, orderNumber (req >=1, immutable), shiftId (req, immutable),
+//         modality (req, enum ['para_llevar','comer_aqui','delivery']),
+//         tableName, customerName, customerPhone, customerAddress,
+//         driverId, driverName, deliveryFeeUSD (>=0), deliveryFeeVES (>=0),
+//         items (req list 1..60), subtotalUSD (req >=0), tipUSD (>=0),
+//         totalUSD (req >=0), exchangeRate (>0),
+//         kitchenStatus (req, enum ['pendiente','preparando','listo','entregado']),
+//         paymentStatus (req, enum ['abierta','parcial','pagada','anulada']),
+//         source (enum ['pos','mesonero','web']), webOrderId, saleIds (<=20),
+//         notes, createdByUid (req, immutable), createdByName (immutable),
+//         createdByRole (immutable), createdAt (req timestamp, immutable),
+//         kitchenUpdatedAt, updatedAt
+//
+// Subcollection: /tenants/{tenantId}/web_orders/{webOrderId}
+// Fields: id, tenantId (req == tenantId, immutable), customerName (req 1..80),
+//         customerPhone (req 7..25), customerAddress (<=200), deliveryZone (<=80),
+//         modality (req, enum ['para_llevar','delivery']),
+//         paymentMethod (req 1..40), paymentRef (<=40), items (req list 1..40),
+//         subtotalUSD (req >=0), deliveryFeeUSD (req >=0), totalUSD (req >=0),
+//         totalVES (>=0), exchangeRate (>0), notes (<=250),
+//         status (req, enum ['pendiente','aceptado','rechazado'], 'pendiente' en create),
+//         acceptedOrderId, processedByUid, processedByName, rejectionReason,
+//         createdAt (req timestamp, immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/sales/{ticketId}
+// Fields: id, ticketNumber (req >=1, immutable), shiftId (req, immutable),
+//         orderId (immutable), modality (req, immutable), items (req 1..60, immutable),
+//         subtotalUSD (req >=0, immutable), discountUSD (immutable), tipUSD (immutable),
+//         deliveryFeeUSD (immutable), deliveryFeeVES (immutable),
+//         totalUSD (req >=0, immutable), totalVES (immutable), totalCostUSD (immutable),
+//         exchangeRate (req >0, immutable), payments (req list 1..15),
+//         paymentVerified (bool), changeUSD (>=0), changeVES (>=0),
+//         status (req, enum ['completada','anulada']), voidReason, voidedByUid,
+//         voidedAt, driverId, driverName, customerId, customerName, customerPhone,
+//         tableName, cashierUid (req, immutable), cashierName (immutable),
+//         notes, timestamp (req timestamp, immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/drivers/{driverId}
+// Fields: id, name (req), phone, whatsapp, plate, type (enum ['propio','aliado']),
+//         notes, active (req bool), createdAt (immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/expenses/{expenseId}
+// Fields: id, shiftId (immutable), category (req, enum ExpenseCategory),
+//         description (req 1..200), amountUSD (req >=0), amountVES (>=0),
+//         currency (req, enum ['USD','VES']), paymentMethod (req 1..40),
+//         exchangeRate (>0), createdByUid (req, immutable), createdByName (immutable),
+//         notes, timestamp (req timestamp, immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/wastes/{wasteId}
+// Fields: id, shiftId (immutable), itemType (req, enum ['menu_item','ingredient']),
+//         itemId (req), itemName (req), quantity (req >0), unit, costUSD (req >=0),
+//         reason (req, enum WasteReason), notes, createdByUid (req, immutable),
+//         createdByName (immutable), timestamp (req timestamp, immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/suppliers/{supplierId}
+// Fields: id, name (req), contactName, phone, whatsapp, rif, address, notes,
+//         balanceDueUSD (>=0), active, createdAt (immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/purchases/{purchaseId}
+// Fields: id, supplierId, supplierName (req), invoiceRef, items (req list 1..100),
+//         totalUSD (req >=0), paidUSD (req >=0), balanceUSD (>=0),
+//         paymentStatus (req, enum ['pagada','parcial','credito']),
+//         paymentMethod, exchangeRate (>0), notes, createdByUid (req, immutable),
+//         timestamp (req timestamp, immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/customers/{customerId}
+// Fields: id, name (req), phone, whatsapp, address, reference, deliveryZone,
+//         balanceUSD (req -100000..100000), creditLimitUSD (>=0, immutable para cajero),
+//         notes, active, createdAt (immutable), updatedAt
+//
+// Subcollection: /tenants/{tenantId}/credit_tx/{txId}
+// (Ledger INMUTABLE: sin update para ningún rol)
+// Fields: id, customerId (req), customerName, shiftId, saleId,
+//         type (req, enum ['cargo_fiado','cargo_cashea','abono','saldo_favor',
+//                          'uso_saldo','ajuste']),
+//         amountUSD (req >0), amountVES (>=0), exchangeRate (>0), paymentMethod,
+//         paymentRef, balanceAfterUSD, notes, createdByUid (req), createdByName,
+//         timestamp (req timestamp)
+//
+// Collection: /publicMenus/{slug}
+// (Proyección pública segura SIN PII interna, costos, ni stock)
+// Fields: tenantId (req, immutable), businessName (req), slug (req == slug, immutable),
+//         phone, address, scheduleText, isOpen (req bool), webOrdersEnabled (req bool),
+//         exchangeRate (req >0), currencyUpdatedAt, deliveryZones (<=30),
+//         paymentMethodsEnabled (<=20), categories (<=40), logoEmoji, accentColor,
+//         updatedAt
+//
+// Subcollection: /publicMenus/{slug}/items/{itemId}
+// Fields: id, name (req), description, categoryId (req), categoryName, itemType,
+//         priceAnchor, priceUSD (req >=0), priceVES (>=0), extras (<=40),
+//         quickRemovals (<=30), comboOptions (<=20), available (req bool),
+//         emoji, imageWebp (<=45KB), sortOrder, updatedAt
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // 1. FUNCIONES AUXILIARES DE AUTENTICACIÓN, ROLES Y SCHEMA
+    // ========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isAuthenticated() &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Superadmin único del SaaS ComercioPro Food
+    function isSuperadmin() {
+      return isEmailVerified() &&
+             request.auth.token.email == 'omanjrvasquez@gmail.com';
+    }
+
+    // Integridad de UID en creación / actualización
+    function uidUnchanged(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == request.auth.uid;
+    }
+
+    function uidNotModified(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == resource.data[field];
+    }
+
+    // Validación de claves requeridas, permitidas e inmutables
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function onlyAllowedChangedKeys(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    // Validadores genéricos de tipos, rangos y formatos
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is bool;
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is timestamp;
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidOptionalMap(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is map;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 5 &&
+             email.size() <= 120 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string &&
+             slug.size() >= 3 &&
+             slug.size() <= 64 &&
+             slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$');
+    }
+
+    // Foto ligera WebP/JPEG/PNG base64 (~25KB -> tope 45KB base64) o URL HTTPS segura
+    function isValidOptionalImage(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() <= 45000 &&
+              (data[field] == '' ||
+               data[field].matches('^https://.*') ||
+               data[field].matches('^data:image/(webp|jpeg|png);base64,.*')));
+    }
+
+    // ========================================================================
+    // 2. HELPERS MULTITENANT (LECTURA DE /tenants/{tenantId})
+    // ========================================================================
+
+    function tenantPath(tenantId) {
+      return /databases/$(database)/documents/tenants/$(tenantId);
+    }
+
+    function tenantExists(tenantId) {
+      return exists(tenantPath(tenantId));
+    }
+
+    function getTenantData(tenantId) {
+      return get(tenantPath(tenantId)).data;
+    }
+
+    // Verifica que el negocio esté operativo ('activo' o 'trial' vigente)
+    function isTenantActive(tenantId) {
+      return tenantExists(tenantId) && (
+        getTenantData(tenantId).status == 'activo' ||
+        (getTenantData(tenantId).status == 'trial' &&
+         (!('trialEndsAt' in getTenantData(tenantId)) ||
+          getTenantData(tenantId).trialEndsAt == null ||
+          (getTenantData(tenantId).trialEndsAt is timestamp &&
+           getTenantData(tenantId).trialEndsAt > request.time)))
+      );
+    }
+
+    // Roles por Tenant (basados en email verificado de Firebase Auth)
+    function isTenantOwner(tenantId) {
+      return isEmailVerified() &&
+             tenantExists(tenantId) &&
+             getTenantData(tenantId).ownerEmail == request.auth.token.email;
+    }
+
+    function isTenantCashier(tenantId) {
+      return isEmailVerified() &&
+             tenantExists(tenantId) &&
+             'cashierEmails' in getTenantData(tenantId) &&
+             request.auth.token.email in getTenantData(tenantId).cashierEmails;
+    }
+
+    function isTenantWaiter(tenantId) {
+      return isEmailVerified() &&
+             tenantExists(tenantId) &&
+             'waiterEmails' in getTenantData(tenantId) &&
+             request.auth.token.email in getTenantData(tenantId).waiterEmails;
+    }
+
+    function isTenantKitchen(tenantId) {
+      return isEmailVerified() &&
+             tenantExists(tenantId) &&
+             'kitchenEmails' in getTenantData(tenantId) &&
+             request.auth.token.email in getTenantData(tenantId).kitchenEmails;
+    }
+
+    function canAcceptPublicWebOrder(tenantId) {
+      return isTenantActive(tenantId) &&
+             'settings' in getTenantData(tenantId) &&
+             getTenantData(tenantId).settings is map &&
+             getTenantData(tenantId).settings.get('isOpen', false) == true &&
+             getTenantData(tenantId).settings.get('webOrdersEnabled', false) == true;
+    }
+
+    // Helpers para /publicMenus/{slug}
+    function publicMenuPath(slug) {
+      return /databases/$(database)/documents/publicMenus/$(slug);
+    }
+
+    function publicMenuExists(slug) {
+      return exists(publicMenuPath(slug));
+    }
+
+    function publicMenuTenantId(slug) {
+      return get(publicMenuPath(slug)).data.tenantId;
+    }
+
+    // ========================================================================
+    // 3. VALIDADORES DE DOMINIO (Usados tanto en CREATE como en UPDATE)
+    // ========================================================================
+
+    function isValidExchangeRateConfig(cfg) {
+      return cfg is map &&
+             cfg.keys().hasOnly([
+               'rate', 'source', 'manualOverride', 'updatedAt',
+               'bcvRate', 'euroRate', 'usdtRate'
+             ]) &&
+             isValidOptionalNumber(cfg, 'rate', 0.0001, 10000000) &&
+             isValidOptionalString(cfg, 'source', 30) &&
+             isValidOptionalBool(cfg, 'manualOverride') &&
+             isValidOptionalTimestamp(cfg, 'updatedAt') &&
+             isValidOptionalNumber(cfg, 'bcvRate', 0, 10000000) &&
+             isValidOptionalNumber(cfg, 'euroRate', 0, 10000000) &&
+             isValidOptionalNumber(cfg, 'usdtRate', 0, 10000000);
+    }
+
+    function isValidTenantSettings(s) {
+      return s is map &&
+             s.keys().hasOnly([
+               'tablesEnabled', 'tablesList', 'fiadoEnabled', 'casheaEnabled',
+               'tipEnabled', 'tipPercent', 'barcodeEnabled', 'webOrdersEnabled',
+               'isOpen', 'quickRemovalsDefault', 'deliveryZones', 'printKitchenCopy',
+               'lowMarginAlertPercent', 'defaultWhatsAppMsg', 'exchangeRateConfig',
+               'logoEmoji', 'accentColor', 'paymentMethodsEnabled', 'scheduleText'
+             ]) &&
+             isValidOptionalBool(s, 'tablesEnabled') &&
+             isValidOptionalList(s, 'tablesList', 60) &&
+             isValidOptionalBool(s, 'fiadoEnabled') &&
+             isValidOptionalBool(s, 'casheaEnabled') &&
+             isValidOptionalBool(s, 'tipEnabled') &&
+             isValidOptionalNumber(s, 'tipPercent', 0, 100) &&
+             isValidOptionalBool(s, 'barcodeEnabled') &&
+             isValidOptionalBool(s, 'webOrdersEnabled') &&
+             isValidOptionalBool(s, 'isOpen') &&
+             isValidOptionalList(s, 'quickRemovalsDefault', 40) &&
+             isValidOptionalList(s, 'deliveryZones', 30) &&
+             isValidOptionalBool(s, 'printKitchenCopy') &&
+             isValidOptionalNumber(s, 'lowMarginAlertPercent', 0, 100) &&
+             isValidOptionalString(s, 'defaultWhatsAppMsg', 500) &&
+             (!('exchangeRateConfig' in s) || s.exchangeRateConfig == null || isValidExchangeRateConfig(s.exchangeRateConfig)) &&
+             isValidOptionalString(s, 'logoEmoji', 16) &&
+             isValidOptionalString(s, 'accentColor', 20) &&
+             isValidOptionalList(s, 'paymentMethodsEnabled', 20) &&
+             isValidOptionalString(s, 'scheduleText', 200);
+    }
+
+    function isValidTenant(data) {
+      return hasRequiredFields([
+               'id', 'name', 'ownerName', 'ownerEmail', 'status',
+               'cashierEmails', 'waiterEmails', 'kitchenEmails', 'createdAt'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'slug', 'ownerName', 'ownerEmail', 'phone', 'address',
+               'status', 'trialEndsAt', 'staff', 'cashierEmails', 'waiterEmails',
+               'kitchenEmails', 'settings', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             isValidString(data.name, 1, 100) &&
+             (!('slug' in data) || data.slug == null || data.slug == '' || isValidSlug(data.slug)) &&
+             isValidString(data.ownerName, 1, 100) &&
+             isValidEmail(data.ownerEmail) &&
+             isValidOptionalString(data, 'phone', 30) &&
+             isValidOptionalString(data, 'address', 250) &&
+             data.status in ['pendiente', 'trial', 'activo', 'inactivo'] &&
+             isValidOptionalTimestamp(data, 'trialEndsAt') &&
+             isValidOptionalList(data, 'staff', 50) &&
+             data.cashierEmails is list && data.cashierEmails.size() <= 30 &&
+             data.waiterEmails is list && data.waiterEmails.size() <= 30 &&
+             data.kitchenEmails is list && data.kitchenEmails.size() <= 30 &&
+             (!('settings' in data) || data.settings == null || isValidTenantSettings(data.settings)) &&
+             data.createdAt is timestamp &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidCategory(data) {
+      return hasRequiredFields(['name']) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'emoji', 'color', 'sortOrder', 'active',
+               'quickRemovals', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 60) &&
+             isValidOptionalString(data, 'emoji', 16) &&
+             isValidOptionalString(data, 'color', 30) &&
+             isValidOptionalNumber(data, 'sortOrder', 0, 10000) &&
+             isValidOptionalBool(data, 'active') &&
+             isValidOptionalList(data, 'quickRemovals', 30) &&
+             isValidOptionalTimestamp(data, 'createdAt') &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidIngredient(data) {
+      return hasRequiredFields(['name', 'unit', 'stock', 'costUSD']) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'category', 'unit', 'stock', 'minStock', 'costUSD',
+               'packSize', 'packCostUSD', 'supplierId', 'barcode', 'isDirectSale',
+               'isPackaging', 'active', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 100) &&
+             isValidOptionalString(data, 'category', 60) &&
+             data.unit in ['unidad', 'paquete', 'caja', 'kg', 'g', 'litro', 'ml', 'porcion'] &&
+             data.stock is number && data.stock >= 0 && data.stock <= 10000000 &&
+             isValidOptionalNumber(data, 'minStock', 0, 10000000) &&
+             data.costUSD is number && data.costUSD >= 0 && data.costUSD <= 1000000 &&
+             isValidOptionalNumber(data, 'packSize', 0.001, 100000) &&
+             isValidOptionalNumber(data, 'packCostUSD', 0, 1000000) &&
+             isValidOptionalString(data, 'supplierId', 128) &&
+             isValidOptionalString(data, 'barcode', 64) &&
+             isValidOptionalBool(data, 'isDirectSale') &&
+             isValidOptionalBool(data, 'isPackaging') &&
+             isValidOptionalBool(data, 'active') &&
+             isValidOptionalTimestamp(data, 'createdAt') &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidMenuItem(data) {
+      return hasRequiredFields(['name', 'categoryId', 'itemType', 'priceUSD', 'available']) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'description', 'categoryId', 'categoryName', 'itemType',
+               'priceAnchor', 'priceUSD', 'priceVES', 'manualCostUSD', 'computedCostUSD',
+               'directIngredientId', 'recipe', 'packagingRecipe', 'comboItems',
+               'extraIds', 'quickRemovals', 'emoji', 'imageWebp', 'barcode',
+               'available', 'showInPublicMenu', 'sortOrder', 'kitchenStation',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 100) &&
+             isValidOptionalString(data, 'description', 300) &&
+             isValidString(data.categoryId, 1, 128) &&
+             isValidOptionalString(data, 'categoryName', 60) &&
+             data.itemType in ['direct_sale', 'prepared', 'combo'] &&
+             (!('priceAnchor' in data) || data.priceAnchor == null || data.priceAnchor in ['USD', 'VES']) &&
+             data.priceUSD is number && data.priceUSD >= 0 && data.priceUSD <= 100000 &&
+             isValidOptionalNumber(data, 'priceVES', 0, 1000000000) &&
+             isValidOptionalNumber(data, 'manualCostUSD', 0, 100000) &&
+             isValidOptionalNumber(data, 'computedCostUSD', 0, 100000) &&
+             isValidOptionalString(data, 'directIngredientId', 128) &&
+             isValidOptionalList(data, 'recipe', 40) &&
+             isValidOptionalList(data, 'packagingRecipe', 20) &&
+             isValidOptionalList(data, 'comboItems', 20) &&
+             isValidOptionalList(data, 'extraIds', 40) &&
+             isValidOptionalList(data, 'quickRemovals', 30) &&
+             isValidOptionalString(data, 'emoji', 16) &&
+             isValidOptionalImage(data, 'imageWebp') &&
+             isValidOptionalString(data, 'barcode', 64) &&
+             data.available is bool &&
+             isValidOptionalBool(data, 'showInPublicMenu') &&
+             isValidOptionalNumber(data, 'sortOrder', 0, 10000) &&
+             isValidOptionalString(data, 'kitchenStation', 40) &&
+             isValidOptionalTimestamp(data, 'createdAt') &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidExtra(data) {
+      return hasRequiredFields(['name', 'priceUSD', 'available']) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'priceAnchor', 'priceUSD', 'priceVES', 'costUSD',
+               'ingredientId', 'ingredientQty', 'categoryIds', 'available',
+               'sortOrder', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 80) &&
+             (!('priceAnchor' in data) || data.priceAnchor == null || data.priceAnchor in ['USD', 'VES']) &&
+             data.priceUSD is number && data.priceUSD >= 0 && data.priceUSD <= 10000 &&
+             isValidOptionalNumber(data, 'priceVES', 0, 100000000) &&
+             isValidOptionalNumber(data, 'costUSD', 0, 10000) &&
+             isValidOptionalString(data, 'ingredientId', 128) &&
+             isValidOptionalNumber(data, 'ingredientQty', 0, 1000) &&
+             isValidOptionalList(data, 'categoryIds', 30) &&
+             data.available is bool &&
+             isValidOptionalNumber(data, 'sortOrder', 0, 10000) &&
+             isValidOptionalTimestamp(data, 'createdAt') &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidShift(data) {
+      return hasRequiredFields([
+               'name', 'status', 'openedByUid', 'openedByName', 'openedAt',
+               'openingCashUSD', 'openingCashVES'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'status', 'openedByUid', 'openedByName', 'openedByEmail',
+               'openedAt', 'closedByUid', 'closedByName', 'closedAt',
+               'openingCashUSD', 'openingCashVES', 'closingCashUSD', 'closingCashVES',
+               'exchangeRate', 'lastOrderNumber', 'summary', 'notes', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 80) &&
+             data.status in ['abierto', 'cerrado'] &&
+             isValidString(data.openedByUid, 1, 128) &&
+             isValidString(data.openedByName, 1, 100) &&
+             (!('openedByEmail' in data) || data.openedByEmail == null || isValidEmail(data.openedByEmail)) &&
+             data.openedAt is timestamp &&
+             isValidOptionalString(data, 'closedByUid', 128) &&
+             isValidOptionalString(data, 'closedByName', 100) &&
+             isValidOptionalTimestamp(data, 'closedAt') &&
+             data.openingCashUSD is number && data.openingCashUSD >= 0 && data.openingCashUSD <= 1000000 &&
+             data.openingCashVES is number && data.openingCashVES >= 0 && data.openingCashVES <= 1000000000 &&
+             isValidOptionalNumber(data, 'closingCashUSD', 0, 1000000) &&
+             isValidOptionalNumber(data, 'closingCashVES', 0, 1000000000) &&
+             isValidOptionalNumber(data, 'exchangeRate', 0.0001, 10000000) &&
+             isValidOptionalNumber(data, 'lastOrderNumber', 0, 1000000) &&
+             isValidOptionalMap(data, 'summary') &&
+             isValidOptionalString(data, 'notes', 500) &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidOrder(data) {
+      return hasRequiredFields([
+               'orderNumber', 'shiftId', 'modality', 'items', 'subtotalUSD',
+               'totalUSD', 'kitchenStatus', 'paymentStatus', 'createdByUid', 'createdAt'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'orderNumber', 'shiftId', 'modality', 'tableName',
+               'customerName', 'customerPhone', 'customerAddress',
+               'driverId', 'driverName', 'deliveryFeeUSD', 'deliveryFeeVES',
+               'items', 'subtotalUSD', 'tipUSD', 'totalUSD', 'exchangeRate',
+               'kitchenStatus', 'paymentStatus', 'source', 'webOrderId',
+               'saleIds', 'notes', 'createdByUid', 'createdByName',
+               'createdByRole', 'createdAt', 'kitchenUpdatedAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             data.orderNumber is number && data.orderNumber >= 1 && data.orderNumber <= 1000000 &&
+             isValidString(data.shiftId, 1, 128) &&
+             data.modality in ['para_llevar', 'comer_aqui', 'delivery'] &&
+             isValidOptionalString(data, 'tableName', 40) &&
+             isValidOptionalString(data, 'customerName', 100) &&
+             isValidOptionalString(data, 'customerPhone', 30) &&
+             isValidOptionalString(data, 'customerAddress', 250) &&
+             isValidOptionalString(data, 'driverId', 128) &&
+             isValidOptionalString(data, 'driverName', 80) &&
+             isValidOptionalNumber(data, 'deliveryFeeUSD', 0, 10000) &&
+             isValidOptionalNumber(data, 'deliveryFeeVES', 0, 100000000) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 60 &&
+             data.subtotalUSD is number && data.subtotalUSD >= 0 && data.subtotalUSD <= 1000000 &&
+             isValidOptionalNumber(data, 'tipUSD', 0, 100000) &&
+             data.totalUSD is number && data.totalUSD >= 0 && data.totalUSD <= 1000000 &&
+             isValidOptionalNumber(data, 'exchangeRate', 0.0001, 10000000) &&
+             data.kitchenStatus in ['pendiente', 'preparando', 'listo', 'entregado'] &&
+             data.paymentStatus in ['abierta', 'parcial', 'pagada', 'anulada'] &&
+             (!('source' in data) || data.source == null || data.source in ['pos', 'mesonero', 'web']) &&
+             isValidOptionalString(data, 'webOrderId', 128) &&
+             isValidOptionalList(data, 'saleIds', 20) &&
+             isValidOptionalString(data, 'notes', 300) &&
+             isValidString(data.createdByUid, 1, 128) &&
+             isValidOptionalString(data, 'createdByName', 100) &&
+             (!('createdByRole' in data) || data.createdByRole == null || data.createdByRole in ['owner', 'cajero', 'mesonero']) &&
+             data.createdAt is timestamp &&
+             isValidOptionalTimestamp(data, 'kitchenUpdatedAt') &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidWebOrder(data, tenantId) {
+      return hasRequiredFields([
+               'tenantId', 'customerName', 'customerPhone', 'modality',
+               'paymentMethod', 'items', 'subtotalUSD', 'deliveryFeeUSD',
+               'totalUSD', 'status', 'createdAt'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'tenantId', 'customerName', 'customerPhone', 'customerAddress',
+               'deliveryZone', 'modality', 'paymentMethod', 'paymentRef', 'items',
+               'subtotalUSD', 'deliveryFeeUSD', 'totalUSD', 'totalVES', 'exchangeRate',
+               'notes', 'status', 'acceptedOrderId', 'processedByUid',
+               'processedByName', 'rejectionReason', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             data.tenantId == tenantId &&
+             isValidString(data.customerName, 1, 80) &&
+             isValidString(data.customerPhone, 7, 25) &&
+             isValidOptionalString(data, 'customerAddress', 200) &&
+             (data.modality != 'delivery' ||
+              ('customerAddress' in data && isValidString(data.customerAddress, 3, 200))) &&
+             isValidOptionalString(data, 'deliveryZone', 80) &&
+             data.modality in ['para_llevar', 'delivery'] &&
+             isValidString(data.paymentMethod, 1, 40) &&
+             isValidOptionalString(data, 'paymentRef', 40) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 40 &&
+             data.subtotalUSD is number && data.subtotalUSD >= 0 && data.subtotalUSD <= 100000 &&
+             data.deliveryFeeUSD is number && data.deliveryFeeUSD >= 0 && data.deliveryFeeUSD <= 10000 &&
+             data.totalUSD is number && data.totalUSD >= data.subtotalUSD && data.totalUSD <= 100000 &&
+             isValidOptionalNumber(data, 'totalVES', 0, 1000000000) &&
+             isValidOptionalNumber(data, 'exchangeRate', 0.0001, 10000000) &&
+             isValidOptionalString(data, 'notes', 250) &&
+             data.status in ['pendiente', 'aceptado', 'rechazado'] &&
+             isValidOptionalString(data, 'acceptedOrderId', 128) &&
+             isValidOptionalString(data, 'processedByUid', 128) &&
+             isValidOptionalString(data, 'processedByName', 100) &&
+             isValidOptionalString(data, 'rejectionReason', 200) &&
+             data.createdAt is timestamp &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidSale(data) {
+      return hasRequiredFields([
+               'ticketNumber', 'shiftId', 'modality', 'items', 'subtotalUSD',
+               'totalUSD', 'exchangeRate', 'payments', 'status', 'cashierUid', 'timestamp'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'ticketNumber', 'shiftId', 'orderId', 'modality', 'items',
+               'subtotalUSD', 'discountUSD', 'tipUSD', 'deliveryFeeUSD', 'deliveryFeeVES',
+               'totalUSD', 'totalVES', 'totalCostUSD', 'exchangeRate', 'payments',
+               'paymentVerified', 'changeUSD', 'changeVES', 'status', 'voidReason',
+               'voidedByUid', 'voidedAt', 'driverId', 'driverName', 'customerId',
+               'customerName', 'customerPhone', 'tableName', 'cashierUid',
+               'cashierName', 'notes', 'timestamp', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             data.ticketNumber is number && data.ticketNumber >= 1 && data.ticketNumber <= 10000000 &&
+             isValidString(data.shiftId, 1, 128) &&
+             isValidOptionalString(data, 'orderId', 128) &&
+             data.modality in ['para_llevar', 'comer_aqui', 'delivery'] &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 60 &&
+             data.subtotalUSD is number && data.subtotalUSD >= 0 && data.subtotalUSD <= 1000000 &&
+             isValidOptionalNumber(data, 'discountUSD', 0, 1000000) &&
+             isValidOptionalNumber(data, 'tipUSD', 0, 100000) &&
+             isValidOptionalNumber(data, 'deliveryFeeUSD', 0, 10000) &&
+             isValidOptionalNumber(data, 'deliveryFeeVES', 0, 100000000) &&
+             data.totalUSD is number && data.totalUSD >= 0 && data.totalUSD <= 1000000 &&
+             isValidOptionalNumber(data, 'totalVES', 0, 1000000000) &&
+             isValidOptionalNumber(data, 'totalCostUSD', 0, 1000000) &&
+             data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 10000000 &&
+             data.payments is list && data.payments.size() >= 1 && data.payments.size() <= 15 &&
+             isValidOptionalBool(data, 'paymentVerified') &&
+             isValidOptionalNumber(data, 'changeUSD', 0, 100000) &&
+             isValidOptionalNumber(data, 'changeVES', 0, 100000000) &&
+             data.status in ['completada', 'anulada'] &&
+             isValidOptionalString(data, 'voidReason', 200) &&
+             isValidOptionalString(data, 'voidedByUid', 128) &&
+             isValidOptionalTimestamp(data, 'voidedAt') &&
+             isValidOptionalString(data, 'driverId', 128) &&
+             isValidOptionalString(data, 'driverName', 80) &&
+             isValidOptionalString(data, 'customerId', 128) &&
+             isValidOptionalString(data, 'customerName', 100) &&
+             isValidOptionalString(data, 'customerPhone', 30) &&
+             isValidOptionalString(data, 'tableName', 40) &&
+             isValidString(data.cashierUid, 1, 128) &&
+             isValidOptionalString(data, 'cashierName', 100) &&
+             isValidOptionalString(data, 'notes', 300) &&
+             data.timestamp is timestamp &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidDriver(data) {
+      return hasRequiredFields(['name', 'active']) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'phone', 'whatsapp', 'plate', 'type',
+               'notes', 'active', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 80) &&
+             isValidOptionalString(data, 'phone', 30) &&
+             isValidOptionalString(data, 'whatsapp', 30) &&
+             isValidOptionalString(data, 'plate', 30) &&
+             (!('type' in data) || data.type == null || data.type in ['propio', 'aliado']) &&
+             isValidOptionalString(data, 'notes', 250) &&
+             data.active is bool &&
+             isValidOptionalTimestamp(data, 'createdAt') &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidExpense(data) {
+      return hasRequiredFields([
+               'category', 'description', 'amountUSD', 'currency',
+               'paymentMethod', 'createdByUid', 'timestamp'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'shiftId', 'category', 'description', 'amountUSD', 'amountVES',
+               'currency', 'paymentMethod', 'exchangeRate', 'createdByUid',
+               'createdByName', 'notes', 'timestamp', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidOptionalString(data, 'shiftId', 128) &&
+             data.category in [
+               'gas_bombona', 'hielo', 'mercado_dia', 'empaques', 'motorizados',
+               'personal', 'proveedor', 'gasolina_planta', 'servicios',
+               'mantenimiento', 'otro'
+             ] &&
+             isValidString(data.description, 1, 200) &&
+             data.amountUSD is number && data.amountUSD >= 0 && data.amountUSD <= 1000000 &&
+             isValidOptionalNumber(data, 'amountVES', 0, 1000000000) &&
+             data.currency in ['USD', 'VES'] &&
+             isValidString(data.paymentMethod, 1, 40) &&
+             isValidOptionalNumber(data, 'exchangeRate', 0.0001, 10000000) &&
+             isValidString(data.createdByUid, 1, 128) &&
+             isValidOptionalString(data, 'createdByName', 100) &&
+             isValidOptionalString(data, 'notes', 300) &&
+             data.timestamp is timestamp &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidWaste(data) {
+      return hasRequiredFields([
+               'itemType', 'itemId', 'itemName', 'quantity', 'costUSD',
+               'reason', 'createdByUid', 'timestamp'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'shiftId', 'itemType', 'itemId', 'itemName', 'quantity',
+               'unit', 'costUSD', 'reason', 'notes', 'createdByUid',
+               'createdByName', 'timestamp', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidOptionalString(data, 'shiftId', 128) &&
+             data.itemType in ['menu_item', 'ingredient'] &&
+             isValidString(data.itemId, 1, 128) &&
+             isValidString(data.itemName, 1, 100) &&
+             data.quantity is number && data.quantity > 0 && data.quantity <= 100000 &&
+             isValidOptionalString(data, 'unit', 30) &&
+             data.costUSD is number && data.costUSD >= 0 && data.costUSD <= 100000 &&
+             data.reason in [
+               'comida_personal', 'error_cocina', 'cortesia', 'danado', 'vencido', 'otro'
+             ] &&
+             isValidOptionalString(data, 'notes', 250) &&
+             isValidString(data.createdByUid, 1, 128) &&
+             isValidOptionalString(data, 'createdByName', 100) &&
+             data.timestamp is timestamp &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidSupplier(data) {
+      return hasRequiredFields(['name']) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'contactName', 'phone', 'whatsapp', 'rif',
+               'address', 'notes', 'balanceDueUSD', 'active', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 100) &&
+             isValidOptionalString(data, 'contactName', 100) &&
+             isValidOptionalString(data, 'phone', 30) &&
+             isValidOptionalString(data, 'whatsapp', 30) &&
+             isValidOptionalString(data, 'rif', 30) &&
+             isValidOptionalString(data, 'address', 250) &&
+             isValidOptionalString(data, 'notes', 300) &&
+             isValidOptionalNumber(data, 'balanceDueUSD', 0, 10000000) &&
+             isValidOptionalBool(data, 'active') &&
+             isValidOptionalTimestamp(data, 'createdAt') &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPurchase(data) {
+      return hasRequiredFields([
+               'supplierName', 'items', 'totalUSD', 'paidUSD',
+               'paymentStatus', 'createdByUid', 'timestamp'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'supplierId', 'supplierName', 'invoiceRef', 'items',
+               'totalUSD', 'paidUSD', 'balanceUSD', 'paymentStatus',
+               'paymentMethod', 'exchangeRate', 'notes', 'createdByUid',
+               'timestamp', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidOptionalString(data, 'supplierId', 128) &&
+             isValidString(data.supplierName, 1, 100) &&
+             isValidOptionalString(data, 'invoiceRef', 60) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+             data.totalUSD is number && data.totalUSD >= 0 && data.totalUSD <= 10000000 &&
+             data.paidUSD is number && data.paidUSD >= 0 && data.paidUSD <= data.totalUSD &&
+             isValidOptionalNumber(data, 'balanceUSD', 0, 10000000) &&
+             data.paymentStatus in ['pagada', 'parcial', 'credito'] &&
+             isValidOptionalString(data, 'paymentMethod', 40) &&
+             isValidOptionalNumber(data, 'exchangeRate', 0.0001, 10000000) &&
+             isValidOptionalString(data, 'notes', 300) &&
+             isValidString(data.createdByUid, 1, 128) &&
+             data.timestamp is timestamp &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidCustomer(data) {
+      return hasRequiredFields(['name', 'balanceUSD']) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'phone', 'whatsapp', 'address', 'reference',
+               'deliveryZone', 'balanceUSD', 'creditLimitUSD', 'notes',
+               'active', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 100) &&
+             isValidOptionalString(data, 'phone', 30) &&
+             isValidOptionalString(data, 'whatsapp', 30) &&
+             isValidOptionalString(data, 'address', 250) &&
+             isValidOptionalString(data, 'reference', 200) &&
+             isValidOptionalString(data, 'deliveryZone', 80) &&
+             data.balanceUSD is number && data.balanceUSD >= -100000 && data.balanceUSD <= 100000 &&
+             isValidOptionalNumber(data, 'creditLimitUSD', 0, 100000) &&
+             isValidOptionalString(data, 'notes', 300) &&
+             isValidOptionalBool(data, 'active') &&
+             isValidOptionalTimestamp(data, 'createdAt') &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidCreditTx(data) {
+      return hasRequiredFields(['customerId', 'type', 'amountUSD', 'createdByUid', 'timestamp']) &&
+             hasOnlyAllowedFields([
+               'id', 'customerId', 'customerName', 'shiftId', 'saleId', 'type',
+               'amountUSD', 'amountVES', 'exchangeRate', 'paymentMethod',
+               'paymentRef', 'balanceAfterUSD', 'notes', 'createdByUid',
+               'createdByName', 'timestamp'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.customerId, 1, 128) &&
+             isValidOptionalString(data, 'customerName', 100) &&
+             isValidOptionalString(data, 'shiftId', 128) &&
+             isValidOptionalString(data, 'saleId', 128) &&
+             data.type in ['cargo_fiado', 'cargo_cashea', 'abono', 'saldo_favor', 'uso_saldo', 'ajuste'] &&
+             data.amountUSD is number && data.amountUSD > 0 && data.amountUSD <= 1000000 &&
+             isValidOptionalNumber(data, 'amountVES', 0, 1000000000) &&
+             isValidOptionalNumber(data, 'exchangeRate', 0.0001, 10000000) &&
+             isValidOptionalString(data, 'paymentMethod', 40) &&
+             isValidOptionalString(data, 'paymentRef', 60) &&
+             isValidOptionalNumber(data, 'balanceAfterUSD', -100000, 100000) &&
+             isValidOptionalString(data, 'notes', 250) &&
+             isValidString(data.createdByUid, 1, 128) &&
+             isValidOptionalString(data, 'createdByName', 100) &&
+             data.timestamp is timestamp;
+    }
+
+    function isValidPublicMenu(data, slug) {
+      return hasRequiredFields([
+               'tenantId', 'businessName', 'slug', 'isOpen',
+               'webOrdersEnabled', 'exchangeRate'
+             ]) &&
+             hasOnlyAllowedFields([
+               'tenantId', 'businessName', 'slug', 'phone', 'address',
+               'scheduleText', 'isOpen', 'webOrdersEnabled', 'exchangeRate',
+               'currencyUpdatedAt', 'deliveryZones', 'paymentMethodsEnabled',
+               'categories', 'logoEmoji', 'accentColor', 'updatedAt'
+             ]) &&
+             isValidString(data.tenantId, 1, 128) &&
+             isValidString(data.businessName, 1, 100) &&
+             isValidSlug(data.slug) && data.slug == slug &&
+             isValidOptionalString(data, 'phone', 30) &&
+             isValidOptionalString(data, 'address', 250) &&
+             isValidOptionalString(data, 'scheduleText', 200) &&
+             data.isOpen is bool &&
+             data.webOrdersEnabled is bool &&
+             data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 10000000 &&
+             isValidOptionalTimestamp(data, 'currencyUpdatedAt') &&
+             isValidOptionalList(data, 'deliveryZones', 30) &&
+             isValidOptionalList(data, 'paymentMethodsEnabled', 20) &&
+             isValidOptionalList(data, 'categories', 40) &&
+             isValidOptionalString(data, 'logoEmoji', 16) &&
+             isValidOptionalString(data, 'accentColor', 20) &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPublicMenuItem(data) {
+      return hasRequiredFields(['name', 'categoryId', 'priceUSD', 'available']) &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'description', 'categoryId', 'categoryName',
+               'itemType', 'priceAnchor', 'priceUSD', 'priceVES', 'extras',
+               'quickRemovals', 'comboOptions', 'available', 'emoji',
+               'imageWebp', 'sortOrder', 'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 100) &&
+             isValidOptionalString(data, 'description', 300) &&
+             isValidString(data.categoryId, 1, 128) &&
+             isValidOptionalString(data, 'categoryName', 60) &&
+             (!('itemType' in data) || data.itemType == null || data.itemType in ['direct_sale', 'prepared', 'combo']) &&
+             (!('priceAnchor' in data) || data.priceAnchor == null || data.priceAnchor in ['USD', 'VES']) &&
+             data.priceUSD is number && data.priceUSD >= 0 && data.priceUSD <= 100000 &&
+             isValidOptionalNumber(data, 'priceVES', 0, 1000000000) &&
+             isValidOptionalList(data, 'extras', 40) &&
+             isValidOptionalList(data, 'quickRemovals', 30) &&
+             isValidOptionalList(data, 'comboOptions', 20) &&
+             data.available is bool &&
+             isValidOptionalString(data, 'emoji', 16) &&
+             isValidOptionalImage(data, 'imageWebp') &&
+             isValidOptionalNumber(data, 'sortOrder', 0, 10000) &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    // ========================================================================
+    // 4. REGLAS DE PROYECCIÓN PÚBLICA DEL MENÚ DIGITAL (/publicMenus)
+    // ========================================================================
+
+    match /publicMenus/{slug} {
+      // Lectura pública explícita para clientes vía QR / enlace (sin datos privados)
+      allow read: if true;
+
+      // Creación: Superadmin o dueño activo del tenant (y solo con el slug configurado en su tenant)
+      allow create: if isSuperadmin() || (
+        isValidPublicMenu(request.resource.data, slug) &&
+        isTenantActive(request.resource.data.tenantId) &&
+        isTenantOwner(request.resource.data.tenantId) &&
+        getTenantData(request.resource.data.tenantId).get('slug', '') == slug
+      );
+
+      // Actualización: solo dueño del tenant propietario actual (impide secuestro de slug)
+      allow update: if isSuperadmin() || (
+        isValidPublicMenu(request.resource.data, slug) &&
+        areImmutableFieldsUnchanged(['tenantId', 'slug']) &&
+        isTenantActive(resource.data.tenantId) &&
+        isTenantOwner(resource.data.tenantId)
+      );
+
+      // Eliminación: Superadmin o dueño actual del slug
+      allow delete: if isSuperadmin() || isTenantOwner(resource.data.tenantId);
+
+      // Ítems públicos del Menú Digital (proyección sin costos ni inventario)
+      match /items/{itemId} {
+        allow read: if true;
+
+        allow create: if isSuperadmin() || (
+          publicMenuExists(slug) &&
+          isTenantActive(publicMenuTenantId(slug)) &&
+          isTenantOwner(publicMenuTenantId(slug)) &&
+          isValidPublicMenuItem(request.resource.data)
+        );
+
+        // Dueño edita catálogo completo; cajero/cocina solo alternan Agotado (available/updatedAt)
+        allow update: if isSuperadmin() || (
+          publicMenuExists(slug) &&
+          isTenantActive(publicMenuTenantId(slug)) &&
+          isValidPublicMenuItem(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id']) && (
+            isTenantOwner(publicMenuTenantId(slug)) ||
+            ((isTenantCashier(publicMenuTenantId(slug)) || isTenantKitchen(publicMenuTenantId(slug))) &&
+             onlyAllowedChangedKeys(['available', 'updatedAt']))
+          )
+        );
+
+        allow delete: if isSuperadmin() || (
+          publicMenuExists(slug) &&
+          isTenantOwner(publicMenuTenantId(slug))
+        );
+      }
+    }
+
+    // ========================================================================
+    // 5. REGLAS MULTITENANT (/tenants/{tenantId} y subcolecciones)
+    // ========================================================================
+
+    match /tenants/{tenantId} {
+      // Lectura: Superadmin, dueño (por UID o ownerEmail) o staff autorizado (soporta queries por email)
+      allow read: if isSuperadmin() || (
+        isEmailVerified() && (
+          isOwner(tenantId) ||
+          resource.data.ownerEmail == request.auth.token.email ||
+          request.auth.token.email in resource.data.cashierEmails ||
+          request.auth.token.email in resource.data.waiterEmails ||
+          request.auth.token.email in resource.data.kitchenEmails
+        )
+      );
+
+      // Registro de nuevo negocio: forzado a tenantId == uid, ownerEmail verificado y status == 'pendiente'
+      allow create: if isSuperadmin() || (
+        isEmailVerified() &&
+        isOwner(tenantId) &&
+        isValidTenant(request.resource.data) &&
+        request.resource.data.id == tenantId &&
+        request.resource.data.ownerEmail == request.auth.token.email &&
+        request.resource.data.status == 'pendiente' &&
+        (!('trialEndsAt' in request.resource.data) || request.resource.data.trialEndsAt == null)
+      );
+
+      // Actualización por el dueño: blindaje total de suscripción, estado y propiedad
+      allow update: if isSuperadmin() || (
+        isEmailVerified() &&
+        resource.data.ownerEmail == request.auth.token.email &&
+        isValidTenant(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'ownerEmail', 'status', 'trialEndsAt', 'createdAt'])
+      );
+
+      // Solo Superadmin puede eliminar un tenant
+      allow delete: if isSuperadmin();
+
+      // ----------------------------------------------------------------------
+      // 5.1 Categorías del Menú (/categories)
+      // ----------------------------------------------------------------------
+      match /categories/{catId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && (
+            isTenantCashier(tenantId) || isTenantWaiter(tenantId) || isTenantKitchen(tenantId)
+          )
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidCategory(request.resource.data)
+        );
+
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidCategory(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt'])
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.2 Despensa / Insumos (/ingredients)
+      // ----------------------------------------------------------------------
+      match /ingredients/{ingId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && isTenantCashier(tenantId)
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidIngredient(request.resource.data)
+        );
+
+        // Cajero solo puede descontar stock / actualizar updatedAt al cobrar
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidIngredient(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']) && (
+            isTenantOwner(tenantId) ||
+            (isTenantCashier(tenantId) && onlyAllowedChangedKeys(['stock', 'updatedAt']))
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.3 Platos, Combos y Bebidas (/menu_items)
+      // ----------------------------------------------------------------------
+      match /menu_items/{itemId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && (
+            isTenantCashier(tenantId) || isTenantWaiter(tenantId) || isTenantKitchen(tenantId)
+          )
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidMenuItem(request.resource.data)
+        );
+
+        // Cajero y Cocina solo pueden alternar Agotado (available / updatedAt)
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidMenuItem(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']) && (
+            isTenantOwner(tenantId) ||
+            ((isTenantCashier(tenantId) || isTenantKitchen(tenantId)) &&
+             onlyAllowedChangedKeys(['available', 'updatedAt']))
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.4 Catálogo de Extras / Toppings (/extras)
+      // ----------------------------------------------------------------------
+      match /extras/{extraId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && (
+            isTenantCashier(tenantId) || isTenantWaiter(tenantId) || isTenantKitchen(tenantId)
+          )
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidExtra(request.resource.data)
+        );
+
+        // Cajero y Cocina solo pueden alternar Agotado (available / updatedAt)
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidExtra(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']) && (
+            isTenantOwner(tenantId) ||
+            ((isTenantCashier(tenantId) || isTenantKitchen(tenantId)) &&
+             onlyAllowedChangedKeys(['available', 'updatedAt']))
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.5 Turnos Nocturnos / Jornadas de Caja (/shifts)
+      // ----------------------------------------------------------------------
+      match /shifts/{shiftId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && (isTenantCashier(tenantId) || isTenantWaiter(tenantId))
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          (isTenantOwner(tenantId) || isTenantCashier(tenantId)) &&
+          isValidShift(request.resource.data) &&
+          request.resource.data.status == 'abierto' &&
+          uidUnchanged('openedByUid')
+        );
+
+        // Cajero no puede modificar turnos ya cerrados ni alterar fondo inicial
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidShift(request.resource.data) &&
+          areImmutableFieldsUnchanged([
+            'id', 'openedAt', 'openedByUid', 'openedByName', 'openedByEmail',
+            'openingCashUSD', 'openingCashVES'
+          ]) && (
+            isTenantOwner(tenantId) ||
+            (isTenantCashier(tenantId) && resource.data.status == 'abierto')
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.6 Comandas / Cuentas Abiertas / Cola KDS (/orders)
+      // ----------------------------------------------------------------------
+      match /orders/{orderId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && (
+            isTenantCashier(tenantId) || isTenantWaiter(tenantId) || isTenantKitchen(tenantId)
+          )
+        );
+
+        // Dueño y Cajero crean comandas prepago o abiertas; Mesonero solo abiertas en estado pendiente
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidOrder(request.resource.data) &&
+          uidUnchanged('createdByUid') && (
+            isTenantOwner(tenantId) ||
+            (isTenantCashier(tenantId) &&
+             request.resource.data.paymentStatus in ['abierta', 'parcial', 'pagada']) ||
+            (isTenantWaiter(tenantId) &&
+             request.resource.data.paymentStatus == 'abierta' &&
+             request.resource.data.kitchenStatus == 'pendiente')
+          )
+        );
+
+        // Actualizaciones estrictamente segregadas por rol
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidOrder(request.resource.data) &&
+          areImmutableFieldsUnchanged([
+            'id', 'orderNumber', 'shiftId', 'createdByUid',
+            'createdByName', 'createdByRole', 'createdAt'
+          ]) && (
+            // Dueño: control total de la comanda
+            isTenantOwner(tenantId) ||
+            // Cajero: gestiona comandas abiertas/parciales; si ya está pagada solo actualiza despacho/driver
+            (isTenantCashier(tenantId) && (
+              (resource.data.paymentStatus in ['abierta', 'parcial'] &&
+               request.resource.data.paymentStatus in ['abierta', 'parcial', 'pagada', 'anulada']) ||
+              (resource.data.paymentStatus == 'pagada' &&
+               onlyAllowedChangedKeys(['kitchenStatus', 'kitchenUpdatedAt', 'driverId', 'driverName', 'updatedAt']))
+            )) ||
+            // Mesonero: agrega rondas/ítems a cuentas abiertas, sin tocar cobro ni anulación
+            (isTenantWaiter(tenantId) &&
+             resource.data.paymentStatus in ['abierta', 'parcial'] &&
+             areImmutableFieldsUnchanged(['paymentStatus', 'saleIds'])) ||
+            // Cocina (KDS): solo workflow de preparación (pendiente / preparando / listo)
+            (isTenantKitchen(tenantId) &&
+             resource.data.paymentStatus != 'anulada' &&
+             resource.data.kitchenStatus != 'entregado' &&
+             request.resource.data.kitchenStatus in ['pendiente', 'preparando', 'listo'] &&
+             onlyAllowedChangedKeys(['kitchenStatus', 'kitchenUpdatedAt', 'updatedAt']))
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.7 Pre-órdenes desde el Menú Digital (/web_orders)
+      // ----------------------------------------------------------------------
+      match /web_orders/{webOrderId} {
+        // Solo dueño y cajero leen pre-órdenes (evita fuga de PII de clientes externos)
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && isTenantCashier(tenantId)
+        );
+
+        // Creación pública controlada (sin login) si el negocio está activo, abierto y acepta pedidos web
+        allow create: if isSuperadmin() || (
+          canAcceptPublicWebOrder(tenantId) &&
+          isValidWebOrder(request.resource.data, tenantId) &&
+          request.resource.data.status == 'pendiente' &&
+          (!('acceptedOrderId' in request.resource.data) || request.resource.data.acceptedOrderId == null) &&
+          (!('processedByUid' in request.resource.data) || request.resource.data.processedByUid == null) &&
+          (!('processedByName' in request.resource.data) || request.resource.data.processedByName == null) &&
+          (!('rejectionReason' in request.resource.data) || request.resource.data.rejectionReason == null)
+        );
+
+        // Dueño y Cajero aceptan o rechazan sin alterar el pedido original del cliente
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          (isTenantOwner(tenantId) || isTenantCashier(tenantId)) &&
+          isValidWebOrder(request.resource.data, tenantId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'tenantId', 'customerName', 'customerPhone', 'customerAddress',
+            'deliveryZone', 'modality', 'items', 'subtotalUSD', 'deliveryFeeUSD',
+            'totalUSD', 'totalVES', 'createdAt'
+          ]) && (
+            isTenantOwner(tenantId) ||
+            (resource.data.status == 'pendiente' &&
+             request.resource.data.status in ['aceptado', 'rechazado'])
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.8 Tickets / Ventas Cerradas (/sales) — Snapshot Financiero Inmutable
+      // ----------------------------------------------------------------------
+      match /sales/{ticketId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && isTenantCashier(tenantId)
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          (isTenantOwner(tenantId) || isTenantCashier(tenantId)) &&
+          isValidSale(request.resource.data) &&
+          request.resource.data.status == 'completada' &&
+          uidUnchanged('cashierUid')
+        );
+
+        // Snapshot financiero siempre inmutable; solo dueño puede anular (void)
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidSale(request.resource.data) &&
+          areImmutableFieldsUnchanged([
+            'id', 'ticketNumber', 'shiftId', 'orderId', 'modality', 'items',
+            'subtotalUSD', 'discountUSD', 'tipUSD', 'deliveryFeeUSD', 'deliveryFeeVES',
+            'totalUSD', 'totalVES', 'totalCostUSD', 'exchangeRate',
+            'cashierUid', 'cashierName', 'timestamp'
+          ]) && (
+            isTenantOwner(tenantId) ||
+            (isTenantCashier(tenantId) &&
+             resource.data.status == 'completada' &&
+             onlyAllowedChangedKeys([
+               'payments', 'paymentVerified', 'driverId', 'driverName', 'notes', 'updatedAt'
+             ]))
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.9 Motorizados de Delivery (/drivers)
+      // ----------------------------------------------------------------------
+      match /drivers/{driverId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && (isTenantCashier(tenantId) || isTenantWaiter(tenantId))
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidDriver(request.resource.data)
+        );
+
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidDriver(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt'])
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.10 Gastos de Caja (/expenses)
+      // ----------------------------------------------------------------------
+      match /expenses/{expenseId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && isTenantCashier(tenantId)
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          (isTenantOwner(tenantId) || isTenantCashier(tenantId)) &&
+          isValidExpense(request.resource.data) &&
+          uidUnchanged('createdByUid')
+        );
+
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidExpense(request.resource.data) &&
+          uidNotModified('createdByUid') &&
+          areImmutableFieldsUnchanged(['id', 'shiftId', 'createdByUid', 'createdByName', 'timestamp']) && (
+            isTenantOwner(tenantId) ||
+            (isTenantCashier(tenantId) && resource.data.createdByUid == request.auth.uid)
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.11 Mermas (/wastes)
+      // ----------------------------------------------------------------------
+      match /wastes/{wasteId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && isTenantCashier(tenantId)
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          (isTenantOwner(tenantId) || isTenantCashier(tenantId)) &&
+          isValidWaste(request.resource.data) &&
+          uidUnchanged('createdByUid')
+        );
+
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidWaste(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'shiftId', 'createdByUid', 'createdByName', 'timestamp']) && (
+            isTenantOwner(tenantId) ||
+            (isTenantCashier(tenantId) && resource.data.createdByUid == request.auth.uid)
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.12 Proveedores de Despensa (/suppliers) — Solo Dueño / Superadmin
+      // ----------------------------------------------------------------------
+      match /suppliers/{supplierId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId);
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidSupplier(request.resource.data)
+        );
+
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidSupplier(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt'])
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.13 Compras de Insumos (/purchases) — Solo Dueño / Superadmin
+      // ----------------------------------------------------------------------
+      match /purchases/{purchaseId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId);
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidPurchase(request.resource.data) &&
+          uidUnchanged('createdByUid')
+        );
+
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isTenantOwner(tenantId) &&
+          isValidPurchase(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdByUid', 'timestamp'])
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.14 Clientes (Delivery frecuente y Fiado/Cashea) (/customers)
+      // ----------------------------------------------------------------------
+      match /customers/{customerId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && isTenantCashier(tenantId)
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidCustomer(request.resource.data) && (
+            isTenantOwner(tenantId) ||
+            (isTenantCashier(tenantId) &&
+             (!('creditLimitUSD' in request.resource.data) ||
+              request.resource.data.creditLimitUSD == null ||
+              request.resource.data.creditLimitUSD == 0))
+          )
+        );
+
+        // Cajero no puede modificar creditLimitUSD del cliente
+        allow update: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          isValidCustomer(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']) && (
+            isTenantOwner(tenantId) ||
+            (isTenantCashier(tenantId) && areImmutableFieldsUnchanged(['creditLimitUSD']))
+          )
+        );
+
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+
+      // ----------------------------------------------------------------------
+      // 5.15 Ledger Inmutable de Fiados / Cashea (/credit_tx)
+      // ----------------------------------------------------------------------
+      match /credit_tx/{txId} {
+        allow read: if isSuperadmin() || isTenantOwner(tenantId) || (
+          isTenantActive(tenantId) && isTenantCashier(tenantId)
+        );
+
+        allow create: if isSuperadmin() || (
+          isTenantActive(tenantId) &&
+          (isTenantOwner(tenantId) || isTenantCashier(tenantId)) &&
+          isValidCreditTx(request.resource.data) &&
+          uidUnchanged('createdByUid')
+        );
+
+        // Ledger estrictamente inmutable: las correcciones se registran como 'ajuste'
+        allow update: if false;
+
+        // Solo dueño o Superadmin pueden eliminar registros en tareas de limpieza
+        allow delete: if isSuperadmin() || (isTenantActive(tenantId) && isTenantOwner(tenantId));
+      }
+    }
+
+    // ========================================================================
+    // 6. DENEGACIÓN POR DEFECTO (Default Deny Global)
+    // ========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
